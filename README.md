@@ -135,6 +135,8 @@ socket writes.
 ## Limitations
 
 - The initial replication snapshot is empty. Existing keys stay on the primary.
+- If you close `redis-cli` while `BLPOP jobs 0` is waiting, the server can
+  still take the next item from `jobs`. No client gets that item.
 - Recovery reads one incremental file into memory. Relative expiration times
   restart on replay, and the log does not capture pops performed by `BLPOP`.
 - The server accepts `--appendfsync` but does not enforce a disk sync policy.
