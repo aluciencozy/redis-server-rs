@@ -8,8 +8,9 @@ use anyhow::{Context, bail};
 use bytes::Bytes;
 
 use crate::{
-    Config, ServerState,
+    ServerState,
     commands::replay_write,
+    config::Config,
     resp::{Frame, parse_resp},
 };
 

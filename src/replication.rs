@@ -6,7 +6,7 @@ use tokio::sync::{Notify, mpsc};
 
 use crate::resp::{HandlerError, RespHandler};
 use crate::{ClientState, CommandResponse, ServerState, commands};
-use crate::{MasterAddress, resp::RespValue};
+use crate::{config::MasterAddress, resp::RespValue};
 
 // This runs on the replica. Keep the same connection for the handshake,
 // the RDB file, and all commands that follow.

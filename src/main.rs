@@ -1,59 +1,24 @@
-use std::ffi::OsString;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use bytes::Bytes;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 
 use crate::commands::{ClientState, CommandResponse, clear_watch_state};
+use crate::config::Config;
 use crate::db::Database;
 use crate::replication::handshake;
 use crate::resp::{HandlerError, RespHandler};
 
 mod aof;
 mod commands;
+mod config;
 mod db;
 mod replication;
 mod resp;
-
-struct MasterAddress {
-    host: String,
-    port: u16,
-}
-
-enum AppendFSync {
-    EverySec,
-    Always,
-    No,
-}
-
-struct Config {
-    port: u16,
-    replicaof: Option<MasterAddress>,
-    dir: PathBuf,
-    appendonly: bool,
-    appenddirname: PathBuf,
-    appendfilename: OsString,
-    appendfsync: AppendFSync,
-}
-
-impl Config {
-    fn new() -> anyhow::Result<Self> {
-        Ok(Self {
-            port: 6379,
-            replicaof: None,
-            dir: std::env::current_dir().context("failed to read the working directory")?,
-            appendonly: false,
-            appenddirname: PathBuf::from("appendonlydir"),
-            appendfilename: OsString::from("appendonly.aof"),
-            appendfsync: AppendFSync::EverySec,
-        })
-    }
-}
 
 struct Replica {
     sender: mpsc::UnboundedSender<Bytes>,
@@ -87,82 +52,7 @@ struct ServerState {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let mut config = Config::new()?;
-
-    // Start with the defaults and replace only the settings the user gives us.
-    while let Some(arg) = args.next() {
-        match arg.to_str().context("expected a UTF-8 argument")? {
-            "--port" => {
-                let value = args.next().context("--port requires a port number")?;
-                let value = value.to_str().context("--port requires a UTF-8 value")?;
-
-                config.port = value
-                    .trim()
-                    .parse::<u16>()
-                    .with_context(|| format!("invalid port number {value:?}"))?;
-            }
-            "--dir" => {
-                config.dir = args.next().context("--dir requires a directory")?.into();
-            }
-            "--appenddirname" => {
-                config.appenddirname = args
-                    .next()
-                    .context("--appenddirname requires a directory")?
-                    .into();
-
-                if config.appenddirname.is_absolute() {
-                    bail!("--appenddirname cannot have an absolute path");
-                }
-            }
-            "--appendfilename" => {
-                config.appendfilename = args
-                    .next()
-                    .context("--appendfilename requires a filename")?;
-            }
-            "--appendonly" => {
-                let value = args.next().context("--appendonly requires yes or no")?;
-                config.appendonly = match value.to_ascii_lowercase().to_str() {
-                    Some("yes") => true,
-                    Some("no") => false,
-                    _ => bail!("--appendonly requires yes or no"),
-                };
-            }
-            "--appendfsync" => {
-                let value = args.next().context("--appendfsync requires a policy")?;
-                config.appendfsync = match value.to_ascii_lowercase().to_str() {
-                    Some("always") => AppendFSync::Always,
-                    Some("everysec") => AppendFSync::EverySec,
-                    Some("no") => AppendFSync::No,
-                    _ => bail!("--appendfsync requires always, everysec, or no"),
-                };
-            }
-            "--replicaof" => {
-                let value = args
-                    .next()
-                    .context("--replicaof requires a host and port")?;
-                let value = value
-                    .to_str()
-                    .context("--replicaof requires a UTF-8 value")?;
-
-                let mut iter = value.split_whitespace();
-
-                let (Some(host), Some(port), None) = (iter.next(), iter.next(), iter.next()) else {
-                    bail!("--replicaof requires a host and a port");
-                };
-
-                let port = port
-                    .parse::<u16>()
-                    .with_context(|| format!("invalid port number {port:?}"))?;
-
-                config.replicaof = Some(MasterAddress {
-                    host: host.to_string(),
-                    port,
-                })
-            }
-            unknown_arg => bail!("unknown argument: {unknown_arg}"),
-        }
-    }
+    let config = Config::from_args(std::env::args_os().skip(1))?;
 
     // Each server has its own state. All tasks on that server share the state.
     let state = Arc::new(ServerState {

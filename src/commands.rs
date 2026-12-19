@@ -11,7 +11,11 @@ use tokio::time::timeout;
 use crate::db::{Database, DatabaseError, ListEnd};
 use crate::resp::{Frame, RespValue};
 
-use crate::{AppendFSync, Config, ServerState, replication};
+use crate::{
+    ServerState,
+    config::{AppendFSync, Config},
+    replication,
+};
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub(super) enum CommandError {
