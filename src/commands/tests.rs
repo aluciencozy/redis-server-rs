@@ -322,6 +322,46 @@ async fn exec_discard_and_unwatch_clear_watch_registrations_and_dirty_state() {
 }
 
 #[tokio::test]
+async fn wait_counts_a_replica_that_joined_after_earlier_writes() {
+    use crate::config::MasterAddress;
+    use tokio::net::TcpListener;
+
+    let primary = test_server_state();
+    run(&primary, &[b"SET", b"before", b"1"]).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let master = MasterAddress {
+        host: "127.0.0.1".into(),
+        port: listener.local_addr().unwrap().port(),
+    };
+    let mut replica = test_server_state();
+    replica.config.replicaof = Some(master);
+
+    let serve = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        crate::handle_connection(socket, &primary).await.unwrap();
+    };
+    let check = async {
+        let master = replica.config.replicaof.as_ref().unwrap();
+        let (mut handler, offset) = replication::handshake(master, 6381).await.unwrap();
+        assert_eq!(offset, primary.replication.lock().unwrap().offset);
+        replica.replication.lock().unwrap().offset = offset;
+
+        let mut client = ClientState::new();
+        run_with_client(&primary, &mut client, &[b"SET", b"after", b"2"])
+            .await
+            .unwrap();
+        let wait = run_with_client(&primary, &mut client, &[b"WAIT", b"1", b"1000"]);
+        tokio::select! {
+            result = replication::master_loop(&mut handler, &replica) => panic!("{result:?}"),
+            reply = wait => assert_eq!(reply.unwrap(), RespValue::Integer(1)),
+        }
+    };
+    timeout(Duration::from_secs(3), async { tokio::join!(serve, check) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn psync_sends_one_snapshot_before_the_first_propagated_write() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};

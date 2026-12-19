@@ -10,7 +10,10 @@ use crate::{config::MasterAddress, resp::RespValue};
 
 // This runs on the replica. Keep the same connection for the handshake,
 // the RDB file, and all commands that follow.
-pub(super) async fn handshake(master: &MasterAddress, port: u16) -> anyhow::Result<RespHandler> {
+pub(super) async fn handshake(
+    master: &MasterAddress,
+    port: u16,
+) -> anyhow::Result<(RespHandler, u64)> {
     let stream = TcpStream::connect((master.host.as_str(), master.port)).await?;
     let mut handler = RespHandler::new(stream);
 
@@ -63,11 +66,22 @@ pub(super) async fn handshake(master: &MasterAddress, port: u16) -> anyhow::Resu
 
     handler.write_frame(&psync.encode()).await?;
 
-    let _response = handler.read_frame().await?;
+    let Some(RespValue::SimpleString(response)) =
+        handler.read_frame().await?.map(|frame| frame.value)
+    else {
+        anyhow::bail!("Expected FULLRESYNC <replication_id> <offset> after PSYNC ? -1");
+    };
+
+    let mut parts = std::str::from_utf8(&response)?.split_ascii_whitespace();
+
+    let offset: u64 = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("FULLRESYNC"), Some(_), Some(offset), None) => offset.parse()?,
+        _ => anyhow::bail!("Expected FULLRESYNC <replication_id> <offset>"),
+    };
 
     handler.read_rdb().await?;
 
-    Ok(handler)
+    Ok((handler, offset))
 }
 
 // The master sends the length and then the file. The next command

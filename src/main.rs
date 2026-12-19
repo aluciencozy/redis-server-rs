@@ -80,7 +80,10 @@ async fn main() -> anyhow::Result<()> {
     // If this server is a replica, connect to the master first.
     // The replica reads the RDB file from the master.
     if let Some(master) = &state.config.replicaof {
-        let mut handler = handshake(master, state.config.port).await?;
+        let (mut handler, offset) = handshake(master, state.config.port).await?;
+
+        // Initialize this replica's offset
+        state.replication.lock().unwrap().offset = offset;
 
         // The master_loop task reads commands from the master.
         // The main task can then accept client connections.
