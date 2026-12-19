@@ -45,6 +45,69 @@ fn aof_state(test: &str) -> ServerState {
     state
 }
 
+fn attach_read_only_aof(state: &ServerState) {
+    // A read-only file reliably fails write_all, even when running as root.
+    let readonly = std::fs::File::open("Cargo.toml").unwrap();
+    state.db.lock().unwrap().attach_aof(readonly);
+}
+
+#[tokio::test]
+async fn aof_failure_blocks_later_writes_but_allows_reads() {
+    let state = test_server_state();
+    attach_read_only_aof(&state);
+
+    let waiting = run(&state, &[b"BLPOP", b"jobs", b"0"]);
+    tokio::pin!(waiting);
+    assert_waiting(waiting.as_mut()).await;
+
+    let error = Err(CommandError::AofWriteFailed);
+    assert_eq!(run(&state, &[b"RPUSH", b"jobs", b"work"]).await, error);
+    assert_eq!(
+        timeout(Duration::from_secs(1), waiting).await.unwrap(),
+        error
+    );
+    assert_eq!(run(&state, &[b"BLPOP", b"jobs", b"1"]).await, error);
+    assert_eq!(run(&state, &[b"LPOP", b"jobs"]).await, error);
+    assert_eq!(
+        run(&state, &[b"LLEN", b"jobs"]).await,
+        Ok(RespValue::Integer(1))
+    );
+    assert_eq!(state.replication.lock().unwrap().offset, 0);
+}
+
+#[tokio::test]
+async fn aof_failure_during_exec_blocks_remaining_mutations() {
+    let state = test_server_state();
+    run(&state, &[b"RPUSH", b"jobs", b"work"]).await.unwrap();
+    attach_read_only_aof(&state);
+
+    let mut client = ClientState::new();
+    let commands: &[&[&[u8]]] = &[
+        &[b"MULTI"],
+        &[b"INCR", b"count"],
+        &[b"INCR", b"count"],
+        &[b"BLPOP", b"jobs", b"0"],
+        &[b"GET", b"count"],
+        &[b"LLEN", b"jobs"],
+    ];
+    for command in commands {
+        run_with_client(&state, &mut client, command).await.unwrap();
+    }
+    let error = CommandError::AofWriteFailed.into_reply();
+    assert_eq!(
+        run_with_client(&state, &mut client, &[b"EXEC"])
+            .await
+            .unwrap(),
+        RespValue::Array(vec![
+            error.clone(),
+            error.clone(),
+            error,
+            bulk(b"1"),
+            RespValue::Integer(1)
+        ])
+    );
+}
+
 #[tokio::test]
 async fn aof_replays_binary_writes_without_logging_or_replicating_them_again() {
     let state = aof_state("restart");

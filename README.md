@@ -52,6 +52,11 @@ incoming client requests. Since those handlers also append writes to the AOF,
 I wait until replay finishes to attach the file to the database. That keeps
 the server from logging the same commands again on every restart.
 
+If an append fails, the server keeps serving reads, rejects further writes
+and wakes blocked `BLPOP` clients with an error. The failed command has
+already changed memory and is not replicated. Fix the storage problem and
+check the AOF for a partial command before restarting to resume writes.
+
 ## Replication
 
 With the default server running, start a replica in a second terminal.

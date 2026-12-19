@@ -57,6 +57,7 @@ pub(crate) struct Database {
     pending_waiter_keys: Vec<Vec<u8>>,
     watched_keys: HashMap<Vec<u8>, HashMap<u64, Arc<AtomicBool>>>,
     aof: Option<File>,
+    aof_write_failed: bool,
 }
 
 impl Database {
@@ -80,9 +81,19 @@ impl Database {
             .insert(client_id, dirty);
     }
 
+    pub(crate) fn aof_write_failed(&self) -> bool {
+        self.aof_write_failed
+    }
+
     pub(crate) fn write_to_aof(&mut self, raw: &[u8]) -> std::io::Result<()> {
-        if let Some(aof) = &mut self.aof {
-            aof.write_all(raw)?;
+        if let Some(aof) = &mut self.aof
+            && let Err(error) = aof.write_all(raw)
+        {
+            self.aof_write_failed = true;
+
+            // Since no future writes can succeed clear all waiters from queue.
+            self.waiters.clear();
+            return Err(error);
         }
 
         Ok(())

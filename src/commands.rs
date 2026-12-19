@@ -219,6 +219,11 @@ fn dispatch_command(
 ) -> Result<RespValue, CommandError> {
     let is_write = command.is_write();
 
+    // BLPOP inside EXEC can remove an item even though it isn't logged.
+    if db.aof_write_failed() && (is_write || command.name.eq_ignore_ascii_case(b"BLPOP")) {
+        return Err(CommandError::AofWriteFailed);
+    }
+
     let Command { name, args, raw } = command;
 
     let reply = apply_command(&name, args, state, db)?;
@@ -681,6 +686,10 @@ async fn blpop(args: CommandArgs, store: &Mutex<Database>) -> Result<RespValue, 
         // a push could arrive between these steps and leave the client waiting.
         let mut db = store.lock().unwrap();
 
+        if db.aof_write_failed() {
+            return Err(CommandError::AofWriteFailed);
+        }
+
         if let Some(mut items) = db.pop_front(&key, 1)?
             && let Some(item) = items.pop()
         {
@@ -700,10 +709,19 @@ async fn blpop(args: CommandArgs, store: &Mutex<Database>) -> Result<RespValue, 
 
     // The lock is now free. Another client can push an item while we wait.
     // A timeout returns a null array. A closed channel returns an error.
+    let closed = |_| {
+        if store.lock().unwrap().aof_write_failed() {
+            CommandError::AofWriteFailed
+        } else {
+            CommandError::ChannelClosed
+        }
+    };
+
     let item = match duration {
         Some(duration) => match timeout(duration, &mut receiver).await {
-            Ok(Ok(item)) => item,
-            Ok(Err(_)) => return Err(CommandError::ChannelClosed),
+            // Received an item or channel closed before timeout expired
+            Ok(result) => result.map_err(closed)?,
+            // Timeout expired
             Err(_) => {
                 // A push can send an item just as BLPOP times out. Take the lock and
                 // close the receiver so no more sends can succeed. Then check if we
@@ -719,7 +737,7 @@ async fn blpop(args: CommandArgs, store: &Mutex<Database>) -> Result<RespValue, 
                 }
             }
         },
-        None => receiver.await.map_err(|_| CommandError::ChannelClosed)?,
+        None => receiver.await.map_err(closed)?,
     };
 
     Ok(RespValue::Array(vec![
