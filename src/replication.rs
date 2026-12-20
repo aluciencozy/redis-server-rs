@@ -15,6 +15,8 @@ pub(super) async fn handshake(
     port: u16,
 ) -> anyhow::Result<(RespHandler, u64)> {
     let stream = TcpStream::connect((master.host.as_str(), master.port)).await?;
+    stream.set_nodelay(true)?;
+
     let mut handler = RespHandler::new(stream);
 
     let ping = RespValue::Array(vec![RespValue::BulkString(b"PING".to_vec())]);

@@ -116,6 +116,8 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn handle_connection(stream: TcpStream, state: &ServerState) -> Result<(), HandlerError> {
+    stream.set_nodelay(true)?;
+
     let mut handler = RespHandler::new(stream);
     let mut client = ClientState::new();
 
