@@ -424,6 +424,47 @@ async fn wait_counts_a_replica_that_joined_after_earlier_writes() {
         .unwrap();
 }
 
+// Send a pipeline in one write and check what arrives before the client
+// sends anything else. Dropping the server future cancels any blocked command.
+async fn check_pipeline(requests: &[u8], expected: &[u8]) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut socket = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (server, _) = listener.accept().await.unwrap();
+    let state = test_server_state();
+    socket.write_all(requests).await.unwrap();
+    let mut received = vec![0; expected.len()];
+    timeout(Duration::from_secs(2), async {
+        tokio::select! {
+            result = crate::handle_connection(server, &state) => panic!("connection ended: {result:?}"),
+            result = socket.read_exact(&mut received) => result.unwrap(),
+        }
+    }).await.unwrap();
+    assert_eq!(received, expected);
+}
+
+#[tokio::test]
+async fn pipeline_preserves_reply_order_before_an_incomplete_request() {
+    check_pipeline(
+        b"*1\r\n$4\r\nPING\r\n*1\r\n$3\r\nBAD\r\n*2\r\n$4\r\nECHO\r\n$2\r\nhi\r\n*1\r\n$4\r\nPI",
+        b"+PONG\r\n-ERR unsupported command\r\n$2\r\nhi\r\n",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn pipeline_sends_earlier_replies_before_blocking() {
+    for command in [b"blpop".as_slice(), b"WAIT"] {
+        let mut requests = b"*1\r\n$4\r\nPING\r\n".to_vec();
+        requests.extend(RespValue::Array(vec![bulk(command), bulk(b"1"), bulk(b"0")]).encode());
+        check_pipeline(&requests, b"+PONG\r\n").await;
+    }
+}
+
 #[tokio::test]
 async fn psync_sends_one_snapshot_before_the_first_propagated_write() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -442,11 +483,13 @@ async fn psync_sends_one_snapshot_before_the_first_propagated_write() {
         );
 
     let psync = RespValue::Array(vec![bulk(b"PSYNC"), bulk(b"?"), bulk(b"-1")]);
-    socket.write_all(&psync.encode()).await.unwrap();
+    let mut requests = b"*1\r\n$4\r\nPING\r\n".to_vec();
+    requests.extend(psync.encode());
+    socket.write_all(&requests).await.unwrap();
 
     let snapshot = include_bytes!("../../empty.rdb");
     let mut expected = format!(
-        "+FULLRESYNC test-replication-id 0\r\n${}\r\n",
+        "+PONG\r\n+FULLRESYNC test-replication-id 0\r\n${}\r\n",
         snapshot.len()
     )
     .into_bytes();

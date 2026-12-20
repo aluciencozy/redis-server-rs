@@ -135,11 +135,17 @@ async fn connection_loop(
     state: &ServerState,
     handler: &mut RespHandler,
 ) -> Result<(), HandlerError> {
-    // Read one request at a time from this client.
     while let Some(frame) = handler.read_frame().await? {
+        // A blocked command could otherwise hold earlier replies indefinitely.
+        if commands::may_block(&frame) {
+            handler.flush_replies().await?;
+        }
+
         match commands::command_reply(frame, state, client).await {
-            // Send the reply to the client that sent the request.
-            Ok(CommandResponse::Reply(reply)) => handler.write_frame(&reply.encode()).await?,
+            Ok(CommandResponse::Reply(reply) | CommandResponse::ReplicationAck(reply)) => {
+                handler.queue_reply(reply).await?
+            }
+            Err(error) => handler.queue_reply(error.into_reply()).await?,
 
             // The replica sent PSYNC to request a copy of the master's data.
             Ok(CommandResponse::FullResync(reply)) => {
@@ -162,7 +168,8 @@ async fn connection_loop(
 
                 // Send FULLRESYNC <id> <offset>. For now, the master sends
                 // an empty RDB file after this reply.
-                handler.write_frame(&reply.encode()).await?;
+                handler.queue_reply(reply).await?;
+                handler.flush_replies().await?;
                 replication::send_rdb(handler).await?;
 
                 // This rx goes with this TCP connection. That's how we know which
@@ -175,14 +182,6 @@ async fn connection_loop(
                 )
                 .await;
             }
-
-            // Reply to GETACK with the number of bytes this server has processed.
-            Ok(CommandResponse::ReplicationAck(reply)) => {
-                handler.write_frame(&reply.encode()).await?
-            }
-
-            // Send the error to the client. Then read the next request.
-            Err(error) => handler.write_frame(&error.into_reply().encode()).await?,
         }
     }
 

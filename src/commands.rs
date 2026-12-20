@@ -188,6 +188,16 @@ fn parse_command(frame: Frame) -> Result<Command, CommandError> {
     Ok(Command { name, args, raw })
 }
 
+pub(super) fn may_block(frame: &Frame) -> bool {
+    let RespValue::Array(items) = &frame.value else {
+        return false;
+    };
+    let Some(RespValue::BulkString(name)) = items.first() else {
+        return false;
+    };
+    name.eq_ignore_ascii_case(b"BLPOP") || name.eq_ignore_ascii_case(b"WAIT")
+}
+
 async fn execute_command(
     command: Command,
     state: &ServerState,

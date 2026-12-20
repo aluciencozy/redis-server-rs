@@ -101,13 +101,17 @@ pub(crate) struct Frame {
 pub(crate) struct RespHandler {
     stream: TcpStream,
     pending: BytesMut,
+    replies: Vec<u8>,
 }
+
+const REPLY_BATCH_SIZE: usize = 16 * 1024;
 
 impl RespHandler {
     pub(crate) fn new(stream: TcpStream) -> Self {
         RespHandler {
             stream,
             pending: BytesMut::with_capacity(512),
+            replies: Vec::new(),
         }
     }
 
@@ -115,13 +119,17 @@ impl RespHandler {
     // Check the bytes we already have before waiting for more.
     pub(crate) async fn read_frame(&mut self) -> Result<Option<Frame>, HandlerError> {
         loop {
-            if let Some((value, next_pos)) = parse_resp(&self.pending, 0)? {
-                // If we got two commands in one read, split off just the first one.
-                // We can forward its bytes without copying them. The second command
-                // now starts at index 0 in pending.
-                let raw = self.pending.split_to(next_pos).freeze();
-
-                return Ok(Some(Frame { value, raw }));
+            match parse_resp(&self.pending, 0) {
+                Ok(Some((value, next_pos))) => {
+                    let raw = self.pending.split_to(next_pos).freeze();
+                    return Ok(Some(Frame { value, raw }));
+                }
+                Err(error) => {
+                    self.flush_replies().await?;
+                    return Err(error.into());
+                }
+                // The client may be waiting for our replies before sending more.
+                Ok(None) => self.flush_replies().await?,
             }
 
             let bytes_read = self.stream.read_buf(&mut self.pending).await?;
@@ -129,6 +137,30 @@ impl RespHandler {
                 return Ok(None);
             }
         }
+    }
+
+    pub(crate) async fn queue_reply(&mut self, reply: RespValue) -> std::io::Result<()> {
+        reply.encode_into(&mut self.replies);
+
+        if self.replies.len() >= REPLY_BATCH_SIZE {
+            self.flush_replies().await?;
+        }
+
+        Ok(())
+    }
+
+    pub(crate) async fn flush_replies(&mut self) -> std::io::Result<()> {
+        if !self.replies.is_empty() {
+            self.stream.write_all(&self.replies).await?;
+            self.replies.clear();
+
+            // Don't retain a large GET or LRANGE buffer for the entire connection.
+            if self.replies.capacity() > REPLY_BATCH_SIZE {
+                self.replies = Vec::new();
+            }
+        }
+
+        Ok(())
     }
 
     pub(crate) async fn write_frame(&mut self, reply: &[u8]) -> std::io::Result<()> {
@@ -299,6 +331,32 @@ fn parse_length(buf: &[u8], pos: usize) -> Result<Option<(i64, usize)>, RespErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn small_replies_share_a_buffer_until_the_batch_fills() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let mut handler = RespHandler::new(server);
+
+        handler.queue_reply(RespValue::Integer(1)).await.unwrap();
+        handler.queue_reply(RespValue::Integer(2)).await.unwrap();
+        assert_eq!(handler.replies, b":1\r\n:2\r\n");
+
+        let large = RespValue::BulkString(vec![42; REPLY_BATCH_SIZE]);
+        let mut expected = handler.replies.clone();
+        large.encode_into(&mut expected);
+        handler.queue_reply(large).await.unwrap();
+        assert!(handler.replies.is_empty());
+        assert!(handler.replies.capacity() <= REPLY_BATCH_SIZE);
+
+        drop(handler);
+        let mut received = Vec::new();
+        client.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, expected);
+    }
 
     #[test]
     fn encode_negative_integer() {
