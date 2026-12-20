@@ -92,16 +92,133 @@ replica's queue. A separate task handles the socket writes for each replica.
 
 ## Benchmarks
 
-With 50 clients on localhost, the server handled about **699,000 GETs/s**
-with one request at a time per client and **2.66 million GETs/s** with
-16 requests at a time. I measured SET and GET separately.
+I compared the release build of redis-server-rs with Valkey 9.2.1 on
+localhost. With 50 clients sending one command at a time, my server handled
+**711,000 GETs/s**. When each client sent 16 commands at a time, that went
+up to **2.55 million GETs/s**. Valkey reached 3.54 million at the same depth.
 
-| Commands per pipeline | SET/s | GET/s |
-| ---: | ---: | ---: |
-| 1 | 682,153 | 698,513 |
-| 2 | 1,322,666 | 1,348,475 |
-| 16 | 2,185,761 | 2,664,915 |
-| 64 | 2,168,429 | 2,660,695 |
+I ran SET and GET separately with 32-byte values, 1,000 possible keys and
+persistence off. Both servers took turns on the same machine. Valkey used
+four I/O threads. Each number is the average of two rounds.
+
+| Pipeline depth | Rust SET/s | Valkey SET/s | Rust GET/s | Valkey GET/s |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 707,761 | 737,847 | 711,095 | 746,529 |
+| 2 | 1,345,513 | 1,383,486 | 1,359,311 | 1,442,836 |
+| 4 | 2,140,628 | 2,157,535 | 2,411,692 | 2,404,658 |
+| 8 | 2,129,012 | 2,611,352 | 2,541,690 | 3,192,036 |
+| 16 | 2,116,460 | 2,751,659 | 2,546,509 | 3,535,885 |
+| 32 | 2,138,110 | 3,018,525 | 2,513,718 | 3,976,835 |
+| 64 | 2,114,441 | 3,231,373 | 2,563,203 | 4,336,269 |
+
+### How throughput changes with more clients
+
+I turned off pipelining and increased the number of clients from 1 to 5,000.
+Throughput leveled off around 25 clients. By 5,000 clients, both servers
+were handling about 400,000 GETs/s.
+
+![GET throughput for redis-server-rs and Valkey from 1 to 5,000 concurrent clients](docs/get-throughput.svg)
+
+<details>
+<summary>Concurrent clients and GET latency</summary>
+
+The p99 columns show the average of the two runs' 99th percentile latencies.
+Within each run, 99% of GETs finished at or below that run's p99.
+
+| Clients | Rust GET/s | Valkey GET/s | Rust p99 (ms) | Valkey p99 (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 124,653 | 117,208 | 0.015 | 0.015 |
+| 10 | 637,955 | 635,137 | 0.027 | 0.023 |
+| 25 | 708,886 | 744,370 | 0.067 | 0.043 |
+| 50 | 711,095 | 746,529 | 0.115 | 0.091 |
+| 100 | 711,217 | 757,735 | 0.179 | 0.159 |
+| 200 | 700,910 | 739,719 | 0.371 | 0.311 |
+| 500 | 681,407 | 733,192 | 0.907 | 0.707 |
+| 1,000 | 634,515 | 687,321 | 1.759 | 1.451 |
+| 5,000 | 398,444 | 390,686 | 8.115 | 20.071 |
+
+</details>
+
+<details>
+<summary>Value sizes from 16 bytes to 64 KiB</summary>
+
+I kept 50 clients and one outstanding request per client. Each SET stored
+a value of the size shown below. Each GET read it back.
+
+| Value size | Rust SET/s | Valkey SET/s | Rust GET/s | Valkey GET/s |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 B | 703,026 | 732,668 | 707,261 | 744,884 |
+| 32 B | 707,761 | 737,847 | 711,095 | 746,529 |
+| 64 B | 708,560 | 738,781 | 711,504 | 748,101 |
+| 256 B | 701,483 | 725,154 | 706,281 | 739,076 |
+| 1 KiB | 684,454 | 712,410 | 691,005 | 717,894 |
+| 4 KiB | 596,222 | 658,710 | 621,277 | 638,971 |
+| 16 KiB | 391,936 | 460,484 | 427,211 | 425,514 |
+| 64 KiB | 132,858 | 150,986 | 143,275 | 205,032 |
+
+</details>
+
+<details>
+<summary>Cost of append-only persistence</summary>
+
+I repeated the 50-client SET test with the append-only file (AOF) off and
+on. I used `--appendfsync no` for both servers, so the operating system
+could buffer writes. This measures the cost of appending to a file without
+forcing each write to disk.
+
+| Server | SET/s without AOF | SET/s with AOF | Throughput loss |
+| --- | ---: | ---: | ---: |
+| redis-server-rs | 705,692 | 450,485 | 36.2% |
+| Valkey | 737,880 | 732,198 | 0.8% |
+
+My server writes to the file while holding the database lock. That keeps
+writes in order, but other clients have to wait for the append to finish.
+
+</details>
+
+<details>
+<summary>How to reproduce the comparison</summary>
+
+I ran [valkey-benchmark](https://valkey.io/topics/benchmark/) 9.2.1 and
+one server at a time on Linux with an Intel Core i5-12400. I used a fresh
+data directory per test, no replicas, and four benchmark threads. I reversed
+the order of the tests and servers in round two.
+
+Start one server at a time from the repository root on a free port. Each
+command creates a fresh directory on the project filesystem. Remove it
+after stopping the server.
+
+```sh
+cargo run --release --locked -- --port 6380 --dir "$(mktemp -d "$PWD/benchmark.XXXXXX")" --appendonly no --appendfsync no
+```
+
+```sh
+valkey-server --bind 127.0.0.1 --port 6380 --dir "$(mktemp -d "$PWD/benchmark.XXXXXX")" --save "" \
+    --io-threads 4 --auto-aof-rewrite-percentage 0 --appendonly no --appendfsync no
+```
+
+In a second terminal, warm up with one second of SETs, then measure SET
+and GET for five seconds each.
+
+```sh
+clients=50
+bytes=32
+depth=1
+valkey-benchmark -p 6380 -t set --duration 1 --threads 4 -r 1000 -c "$clients" -d "$bytes" -P "$depth" -q
+valkey-benchmark -p 6380 -t set,get --duration 5 --threads 4 -r 1000 -c "$clients" -d "$bytes" -P "$depth" --csv
+```
+
+Change one variable at a time to match each table. For 5,000 clients,
+check that both processes can open more than 5,000 files. I used a soft
+limit of at least 16,384. For the AOF comparison, keep the defaults above,
+use `-t set --duration 10` for the measured run, then repeat with
+`--appendonly yes` on the server.
+
+The benchmark may warn that it couldn't fetch the server configuration.
+I only support a subset of `CONFIG GET`. The server can also log connection
+resets when the benchmark closes its clients at the end of a test.
+
+</details>
 
 ### The 41 ms delay
 
@@ -137,34 +254,6 @@ throughput went from 2,443 to 923,535 GETs/s.
 I then tried batching replies in the server. In a separate comparison,
 batching improved GET throughput by 33% at depth two and 14% at depth 16.
 With one request at a time, GET throughput was about 1% lower.
-
-<details>
-<summary>How to reproduce the benchmark table</summary>
-
-I ran the release build and [valkey-benchmark](https://valkey.io/topics/benchmark/)
-9.2.1 on the same Linux machine with an Intel Core i5-12400. I used four
-benchmark threads, 50 clients, 32-byte values, 1,000 possible keys, and
-no persistence or replicas.
-
-Start the server with the default settings. Each round below warms up
-with one second of SETs, then runs SET and GET for five seconds each.
-The table shows the average requests per second across two rounds.
-
-```sh
-for round in 1 2; do
-    for depth in 1 2 16 64; do
-        echo "Round $round, pipeline depth $depth"
-        valkey-benchmark -t set --duration 1 --threads 4 -c 50 -d 32 -r 1000 -P "$depth" -q
-        valkey-benchmark -t set,get --duration 5 --threads 4 -c 50 -d 32 -r 1000 -P "$depth" --csv
-    done
-done
-```
-
-The benchmark may warn that it couldn't fetch the server configuration.
-I only support a subset of `CONFIG GET`. The server can also log connection
-resets when the benchmark closes its clients at the end of a test.
-
-</details>
 
 ## Persistence
 

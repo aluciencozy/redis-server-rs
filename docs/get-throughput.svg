@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 406" width="960" height="406" role="img" aria-labelledby="title desc">
+  <title id="title">GET throughput by concurrent clients</title>
+  <desc id="desc">With 32-byte values and no pipelining, both servers level off around 25 clients and fall to roughly 400,000 GETs per second at 5,000 clients.</desc>
+  <rect width="960" height="406" rx="14" fill="#141b29"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#dce6f5" font-size="17">
+    <text x="28" y="41" font-weight="bold" font-size="22">GET requests per second</text>
+    <path d="M522 34h42" stroke="#71e6cb" stroke-width="4"/>
+    <circle cx="543" cy="34" r="5" fill="#71e6cb"/>
+    <text x="574" y="40">redis-server-rs</text>
+    <path d="M747 34h42" stroke="#ffb779" stroke-width="4" stroke-dasharray="8 4"/>
+    <rect x="763" y="29" width="10" height="10" fill="#ffb779"/>
+    <text x="797" y="40">Valkey 9.2.1</text>
+    <path d="M92 314.0H904" stroke="#374459"/><text x="78" y="320.0" text-anchor="end">0</text>
+    <path d="M92 254.0H904" stroke="#374459"/><text x="78" y="260.0" text-anchor="end">200k</text>
+    <path d="M92 194.0H904" stroke="#374459"/><text x="78" y="200.0" text-anchor="end">400k</text>
+    <path d="M92 134.0H904" stroke="#374459"/><text x="78" y="140.0" text-anchor="end">600k</text>
+    <path d="M92 74.0H904" stroke="#374459"/><text x="78" y="80.0" text-anchor="end">800k</text>
+    <path d="M92.0 314v7" stroke="#8d9eb6"/><text x="92.0" y="343" text-anchor="middle">1</text>
+    <path d="M311.5 314v7" stroke="#8d9eb6"/><text x="311.5" y="343" text-anchor="middle">10</text>
+    <path d="M398.9 314v7" stroke="#8d9eb6"/><text x="398.9" y="343" text-anchor="middle">25</text>
+    <path d="M465.0 314v7" stroke="#8d9eb6"/><text x="465.0" y="343" text-anchor="middle">50</text>
+    <path d="M531.0 314v7" stroke="#8d9eb6"/><text x="531.0" y="343" text-anchor="middle">100</text>
+    <path d="M597.1 314v7" stroke="#8d9eb6"/><text x="597.1" y="343" text-anchor="middle">200</text>
+    <path d="M684.5 314v7" stroke="#8d9eb6"/><text x="684.5" y="343" text-anchor="middle">500</text>
+    <path d="M750.6 314v7" stroke="#8d9eb6"/><text x="750.6" y="343" text-anchor="middle">1,000</text>
+    <path d="M904.0 314v7" stroke="#8d9eb6"/><text x="904.0" y="343" text-anchor="middle">5,000</text>
+    <g fill="#71e6cb" stroke="#71e6cb">
+      <polyline points="92.0,276.6 311.5,122.6 398.9,101.3 465.0,100.7 531.0,100.6 597.1,103.7 684.5,109.6 750.6,123.6 904.0,194.5" fill="none" stroke-width="3.5" stroke-linejoin="round"/>
+      <circle cx="92.0" cy="276.6" r="5"/>
+      <circle cx="311.5" cy="122.6" r="5"/>
+      <circle cx="398.9" cy="101.3" r="5"/>
+      <circle cx="465.0" cy="100.7" r="5"/>
+      <circle cx="531.0" cy="100.6" r="5"/>
+      <circle cx="597.1" cy="103.7" r="5"/>
+      <circle cx="684.5" cy="109.6" r="5"/>
+      <circle cx="750.6" cy="123.6" r="5"/>
+      <circle cx="904.0" cy="194.5" r="5"/>
+    </g>
+    <g fill="#ffb779" stroke="#ffb779">
+      <polyline points="92.0,278.8 311.5,123.5 398.9,90.7 465.0,90.0 531.0,86.7 597.1,92.1 684.5,94.0 750.6,107.8 904.0,196.8" fill="none" stroke-width="3.5" stroke-linejoin="round" stroke-dasharray="9 6"/>
+      <rect x="87.5" y="274.3" width="9" height="9"/>
+      <rect x="307.0" y="119.0" width="9" height="9"/>
+      <rect x="394.4" y="86.2" width="9" height="9"/>
+      <rect x="460.5" y="85.5" width="9" height="9"/>
+      <rect x="526.5" y="82.2" width="9" height="9"/>
+      <rect x="592.6" y="87.6" width="9" height="9"/>
+      <rect x="680.0" y="89.5" width="9" height="9"/>
+      <rect x="746.1" y="103.3" width="9" height="9"/>
+      <rect x="899.5" y="192.3" width="9" height="9"/>
+    </g>
+    <text x="498" y="384" text-anchor="middle">Concurrent clients (log scale)</text>
+  </g>
+</svg>
