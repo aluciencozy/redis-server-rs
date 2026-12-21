@@ -13,6 +13,15 @@ I also learned a lot about TCP when sending two commands at a time dropped
 throughput from 700,000 to 2,400 GETs per second.
 [Here's how I tracked down the 41 ms delay](#the-41-ms-delay).
 
+## Terminal demo
+
+Watch one client block on `BLPOP jobs 0` while another pushes `build` onto
+the queue. The waiting client receives the job as soon as it's available.
+
+![Terminal showing a counter increment, two clients exchanging a job, and a local SET and GET benchmark](docs/terminal-demo.gif)
+
+[Watch the 24-second MP4](https://raw.githubusercontent.com/aluciencozy/redis-server-rs/main/docs/terminal-demo.mp4) · [Benchmark methodology and results](#benchmarks)
+
 ## Run locally
 
 From the repository root, start the server with stable Rust and Cargo.
