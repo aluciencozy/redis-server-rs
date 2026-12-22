@@ -572,6 +572,21 @@ async fn disconnect_removes_only_the_disconnected_clients_watches() {
 }
 
 #[tokio::test]
+async fn nested_multi_returns_an_error_and_preserves_the_queue() {
+    let state = test_server_state();
+    let mut client = queue_transaction(&state, &[&[b"INCR", b"key"]]).await;
+
+    let error = run_with_client(&state, &mut client, &[b"MULTI"])
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "ERR MULTI calls can not be nested");
+    assert_eq!(
+        run_with_client(&state, &mut client, &[b"EXEC"]).await,
+        Ok(RespValue::Array(vec![RespValue::Integer(1)]))
+    );
+}
+
+#[tokio::test]
 async fn exec_runs_queued_commands_in_order() {
     let state = test_server_state();
     let mut client = ClientState::new();

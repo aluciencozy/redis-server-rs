@@ -46,6 +46,9 @@ pub(super) enum CommandError {
     #[error("ERR invalid timeout given")]
     InvalidTimeout,
 
+    #[error("ERR MULTI calls can not be nested")]
+    NestedMulti,
+
     #[error("ERR EXEC without MULTI")]
     ExecWithoutMulti,
 
@@ -611,8 +614,7 @@ fn multi(mut args: CommandArgs, transaction: &mut Transaction) -> Result<RespVal
     };
 
     if transaction.is_some() {
-        // TODO: Return a specific error for a second MULTI in the same transaction.
-        return Err(CommandError::UnsupportedCommand);
+        return Err(CommandError::NestedMulti);
     };
 
     *transaction = Some(Vec::new());
